@@ -241,7 +241,7 @@ async function webAI(prompt){
   return null;
 }
 let micStop = null, MIC = null;
-const APP_VER = "v6 · 14/12";
+const APP_VER = "v7 · 14/12";
 const DBG = /debug/i.test(location.search + location.hash);
 function dlog(m){
   if(!DBG) return;
@@ -303,11 +303,15 @@ function listen(btn, onText){
     if(!active){ finish(); return; }
     const r = new SR(); cur = r; segTx = ""; sessions++;
     dlog("start #" + sessions + (IOS ? " (iOS)" : ""));
-    r.lang = "en-US"; r.interimResults = true; r.continuous = !IOS; r.maxAlternatives = 1;
-    const st = Date.now(); let got = false;
-    r.onstart = () => dlog("onstart"); r.onspeechstart = () => dlog("speechstart");
+    r.lang = "en-US"; r.interimResults = true; r.continuous = true; r.maxAlternatives = 1;
+    const st = Date.now(); let got = false, alive = false;
+    const markAlive = () => { if(!alive){ alive = true; clearTimeout(sg); } };
+    /* Máy không thật sự mở micro (iPhone im lặng bỏ qua) → không để nút kẹt ở ⏹ */
+    const sg = setTimeout(() => { if(!alive && cur === r && !ended){ dlog("no onstart → stop"); try{ r.abort(); }catch(e){} finalTx = joinTx(finalTx, segTx); segTx = ""; finish(); } }, 3000);
+    r.onstart = () => { markAlive(); dlog("onstart"); }; r.onaudiostart = markAlive; r.onspeechstart = () => dlog("speechstart");
     r.onresult = e => {
       if(ended || cur !== r) return;
+      markAlive();
       dlog("result: " + Array.from(e.results).map(x => x[0].transcript).join(" | "));
       let s = ""; for(let i = 0; i < e.results.length; i++) s = joinTx(s, e.results[i][0].transcript);
       got = got || !!s.trim(); segTx = s; onText(joinTx(finalTx, segTx), false);
@@ -325,7 +329,9 @@ function listen(btn, onText){
       dlog("onend" + (cur !== r ? " (old)" : ""));
       if(ended || cur !== r) return;
       finalTx = joinTx(finalTx, segTx); segTx = "";
+      clearTimeout(sg);
       if(!active){ finish(); return; }
+      if(IOS){ dlog("iOS ended → wait for tap"); finish(); return; }   // iPhone: không tự mở lại, bấm 🎤 để nói tiếp
       fails = (!got && Date.now() - st < 1500) ? fails + 1 : 0;
       if(fails >= 4 || Date.now() - t0 > 90000){ finish(); return; }
       dlog("restart"); setTimeout(start, 250);   // nghỉ ngắn rồi nghe tiếp (Android cần khoảng nghỉ này)
