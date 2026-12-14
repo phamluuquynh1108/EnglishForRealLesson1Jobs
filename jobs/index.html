@@ -240,41 +240,85 @@ async function webAI(prompt){
   }
   return null;
 }
-let micStop = null;
+let micStop = null, MIC = null;
+/* Nối 2 đoạn chữ, bỏ phần lặp (Android hay trả lại cả câu đã nói trước đó) */
+function joinTx(a, b){
+  a = (a || "").trim(); b = (b || "").trim();
+  if(!a) return b; if(!b) return a;
+  const la = a.toLowerCase(), lb = b.toLowerCase();
+  if(lb.startsWith(la)) return b;
+  if(la.endsWith(lb) || la.includes(lb)) return a;
+  return a + " " + b;
+}
+/* Tắt hẳn phiên micro đang chạy (không gửi chữ), dùng khi đổi màn hình */
+function killMic(){ if(MIC) MIC.kill(); }
 function listen(btn, onText){
-  if(micStop){ micStop(); return; }
+  if(MIC){ MIC.stop(); return; }          // đang nghe → bấm lần nữa là dừng
   stopAudio();
-  let finalTx = "", ended = false;
-  const finish = () => { if(ended) return; ended = true; micStop = null; btn.classList.remove("rec"); btn.textContent = "🎤"; onText(finalTx.trim(), true); };
-  btn.classList.add("rec"); btn.textContent = "⏹";
+  let finalTx = "", segTx = "", ended = false, active = true, cur = null, fails = 0, wd = null, maxT = null;
+  const t0 = Date.now();
+  const setBtn = on => { if(!btn || !btn.isConnected) return; btn.classList.toggle("rec", on); btn.textContent = on ? "⏹" : "🎤"; };
+  const finish = silent => {
+    if(ended) return; ended = true; active = false;
+    clearTimeout(wd); clearTimeout(maxT);
+    if(MIC === session){ MIC = null; micStop = null; }
+    try{ cur && cur.abort && cur.abort(); }catch(e){}
+    setBtn(false);
+    if(!silent) onText(joinTx(finalTx, segTx), true);
+  };
+  const session = {
+    stop(){
+      if(ended) return;
+      active = false;
+      try{ if(DICT) DICT.stop().catch(()=>{}); else if(cur) cur.stop(); }catch(e){}
+      clearTimeout(wd); wd = setTimeout(() => finish(), 1500);   // máy không báo kết thúc thì tự chốt sau 1,5 giây
+    },
+    kill(){ finish(true); }
+  };
+  MIC = session; micStop = () => session.stop();
+  setBtn(true);
+  maxT = setTimeout(() => session.stop(), 90000);
   if(DICT){
     let offF, offP, offS;
+    const off = () => [offF, offP, offS].forEach(f => typeof f === "function" && f());
     try{
-      offP = DICT.onPartial(({text}) => onText((finalTx + " " + text).trim(), false));
-      offF = DICT.onFinal(({text}) => { finalTx += " " + text; onText(finalTx.trim(), false); });
-      offS = DICT.onState(({state}) => { if(state === "idle"){ [offF,offP,offS].forEach(f => typeof f === "function" && f()); finish(); } });
-      micStop = () => { DICT.stop().catch(()=>{}); };
-      DICT.start().catch(e => { btn.classList.remove("rec"); btn.textContent = "🎤"; micStop = null; ended = true; if(e && e.code === "not_granted"){ DICT = null; render(); } toast("Không mở được micro – bạn gõ câu trả lời nhé."); });
-    }catch(e){ btn.classList.remove("rec"); micStop = null; }
+      offP = DICT.onPartial(({text}) => { if(!ended){ segTx = text; onText(joinTx(finalTx, segTx), false); } });
+      offF = DICT.onFinal(({text}) => { if(!ended){ finalTx = joinTx(finalTx, text); segTx = ""; onText(finalTx, false); } });
+      offS = DICT.onState(({state}) => { if(state === "idle"){ off(); finish(); } });
+      DICT.start().catch(e => { off(); finish(true); if(e && e.code === "not_granted"){ DICT = null; render(); } toast("Không mở được micro – bạn gõ câu trả lời nhé."); });
+    }catch(e){ finish(true); }
     return;
   }
-  /* Nghe liên tục cho tới khi người học bấm ⏹ (tối đa 90 giây). Ngắt quãng khi suy nghĩ không làm dừng micro. */
-  let active = true, cur = null, segTx = "";
-  const t0 = Date.now(), MOBILE = IOS || /Android/i.test(navigator.userAgent);
+  /* Web Speech: nghe liên tục, tự mở lại khi máy ngắt vì im lặng, cho tới khi người học bấm ⏹ */
   const start = () => {
-    const r = new SR(); r.lang = "en-US"; r.interimResults = true; r.continuous = !MOBILE;
-    segTx = ""; cur = r;
-    r.onresult = e => { let s = ""; for(const x of e.results) s += x[0].transcript; segTx = s; onText((finalTx + " " + s).trim(), false); };
-    r.onerror = e => { if(e && (e.error === "not-allowed" || e.error === "service-not-allowed")){ active = false; toast(IOS ? "🎤 iPhone: vào Cài đặt › Safari › Micrô = Cho phép, và bật Siri & Đọc chính tả. Hoặc chạm ô nhập, bấm 🎤 trên bàn phím." : "🎤 Hãy cho phép trang dùng micro (biểu tượng ổ khoá cạnh địa chỉ web)."); } };
-    r.onend = () => {
-      finalTx = (finalTx + " " + segTx).trim(); segTx = "";
-      if(active && Date.now() - t0 < 90000){ try{ start(); return; }catch(err){} }
-      finish();
+    if(!active){ finish(); return; }
+    const r = new SR(); cur = r; segTx = "";
+    r.lang = "en-US"; r.interimResults = true; r.continuous = !IOS; r.maxAlternatives = 1;
+    const st = Date.now(); let got = false;
+    r.onresult = e => {
+      if(ended || cur !== r) return;
+      let s = ""; for(let i = 0; i < e.results.length; i++) s = joinTx(s, e.results[i][0].transcript);
+      got = got || !!s.trim(); segTx = s; onText(joinTx(finalTx, segTx), false);
     };
-    try{ r.start(); }catch(err){ active = false; finish(); }
+    r.onerror = e => {
+      const er = e && e.error;
+      if(er === "not-allowed" || er === "service-not-allowed" || er === "audio-capture"){
+        active = false;
+        toast(IOS ? "🎤 iPhone: vào Cài đặt › Safari › Micrô = Cho phép, và bật Siri & Đọc chính tả. Hoặc chạm ô nhập, bấm 🎤 trên bàn phím."
+                  : er === "audio-capture" ? "🎤 Micro đang bị ứng dụng khác dùng. Tắt ứng dụng đó rồi bấm 🎤 lại nhé." : "🎤 Hãy cho phép trang dùng micro (biểu tượng ổ khoá cạnh địa chỉ web).");
+      }
+    };
+    r.onend = () => {
+      if(ended || cur !== r) return;
+      finalTx = joinTx(finalTx, segTx); segTx = "";
+      if(!active){ finish(); return; }
+      fails = (!got && Date.now() - st < 1500) ? fails + 1 : 0;
+      if(fails >= 4 || Date.now() - t0 > 90000){ finish(); return; }
+      setTimeout(start, 300);              // nghỉ ngắn rồi nghe tiếp (Android cần khoảng nghỉ này)
+    };
+    try{ r.start(); }catch(err){ setTimeout(() => { fails++; if(fails >= 4) finish(); else start(); }, 400); }
   };
-  micStop = () => { active = false; try{ cur && cur.stop(); }catch(err){ finish(); } };
-  start();
+  setTimeout(start, 150);                  // chờ loa (giọng AI) tắt hẳn rồi mới mở micro
 }
 const norm = s => " " + s.toLowerCase().replace(/[’']/g,"'").replace(/[^a-z0-9' -]/g," ").replace(/\s+/g," ").trim() + " ";
 
@@ -309,7 +353,7 @@ const dayNo = () => { const d = days(); return d.includes(today()) ? d.length : 
 const doneSteps = () => LS.get("done:" + today(), []);
 function markDone(i){ const d = doneSteps(); if(!d.includes(i)){ d.push(i); LS.set("done:" + today(), d); } }
 function go(v){
-  stopAudio(); if(micStop) micStop(); shadowRun = false; rep3++; dlgTok++;
+  stopAudio(); killMic(); shadowRun = false; rep3++; dlgTok++;
   view = v; render(); window.scrollTo(0, 0);
 }
 $("#homeBtn").onclick = () => go("home");
@@ -481,6 +525,7 @@ async function runShadow(){
 /* ---------- STEP 3: substitution frames ---------- */
 let frSel = {}, frSaid = LS.get("said:" + today(), {});
 function rStep3(){
+  killMic();
   app.innerHTML = head(2, "Giữ nguyên khung câu, chỉ thay từ. Mỗi khung chọn 3 từ khác nhau: nghe câu mẫu → nói to" + (canMic() ? " (bấm 🎤 để máy kiểm tra)." : ".")) +
     C.frames.map((f,i) => {
       const sel = frSel[i], said = frSaid[i] || [];
@@ -556,6 +601,7 @@ function bindInput(onSend){
 }
 function startScript(){ const r = C.roleplay[rp.sc]; const k = K("W", r.steps[0].bot); rp.msgs.push({r:"bot", t:r.steps[0].bot, k}); rScript(); play(k); }
 function rScript(){
+  killMic();
   const r = C.roleplay[rp.sc], s = r.steps[rp.step];
   app.innerHTML = `<div class="sh"><span class="n">Step 4 · Role-play</span><h2>${r.emo} ${esc(r.title)}</h2></div><div class="goal">👤 ${esc(r.you)}</div>
     <div class="chat">${chatHtml(rp.msgs)}</div>` +
@@ -604,6 +650,7 @@ function speak(t){ if(TTS){ TTS.speak(t, {language:"en", voice:"airy"}).catch(()
 function parseJ(t){ try{ return JSON.parse(t); }catch(e){} const m = String(t).match(/\{[\s\S]*\}/); try{ return m ? JSON.parse(m[0]) : null; }catch(e){ return null; } }
 async function askAI(input){ if(!SAMPLE) return await webAI(input); try{ if(SAMPLE.json) return await SAMPLE.json(input, {modelTier:"quick", cache:false}); }catch(e){ if(e && (e.code === "not_granted" || e.code === "rate_limited")) throw e; } const r = await SAMPLE(input, {modelTier:"quick", cache:false}); return parseJ(r.text); }
 function rAI(){
+  killMic();
   const r = rp.r;
   app.innerHTML = `<div class="sh"><span class="n">Step 4 · 🤖 Free talk with AI</span><h2>${r.emo} ${esc(r.title)}</h2></div><div class="goal">🎯 Cụm đã dùng: <b>${rp.used.length}/${C.phrases.length}</b> ${rp.used.map(u => `<span class="hl">${esc(u)}</span>`).join(" ")}</div>
     <div class="chat">${rp.msgs.map(m => m.r === "bot" ? `<div class="bub bot"><div class="who">🤖 AI <button data-sp="${esc(m.t)}" style="background:none;font-size:15px">🔊</button></div>${esc(m.t)}</div>` : m.r === "me" ? `<div class="bub me"><div class="who">🙋 Bạn</div>${esc(m.t)}</div>` : `<div class="bub fb ${m.warn?"warn":""}">${m.h}</div>`).join("")}
@@ -615,6 +662,7 @@ function rAI(){
   if(rp.score){ $("#aiBack").onclick = () => { rp = null; markDone(3); rStep4(); }; return; }
   $("#aiQuit").onclick = () => { rp = null; rStep4(); };
   $("#aiEnd").onclick = endAI;
+  if(rp.busy){ const mb = $("#mic"), sb = $("#send"); if(mb) mb.disabled = true; if(sb) sb.disabled = true; }
   bindInput(async v => {
     if(rp.busy) return;
     rp.msgs.push({r:"me", t:v}); rp.hist.push({role:"user", content:v}); rp.busy = true; rAI();
@@ -722,6 +770,7 @@ function aiCardHtml(){
     <p class="note">AI đã tích giúp các tiêu chí bạn làm được bên dưới. Nghe bài mẫu, rồi ghi âm lại lần 2 để lên điểm nhé!</p></div>`;
 }
 function rStep5(){
+  killMic();
   const ck = LS.get("ck:" + today(), []), canRec = !!(navigator.mediaDevices && window.MediaRecorder) && !SAMPLE;
   const useAudioAI = canRec && !!AI_URL, useTextAI = !!SAMPLE && canMic();
   const recording = rec && rec.state === "recording";
