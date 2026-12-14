@@ -146,7 +146,7 @@ main{max-width:760px;margin:0 auto;padding:16px 14px 30px}
   <div class="tbar"><i id="tbar"></i></div>
 </div>
 <main id="app"></main>
-<div class="foot">👑 Queen English Center · Jobs · Nghe & Nói</div>
+<div class="foot">👑 Queen English Center · Jobs · Nghe & Nói · <span id="ver"></span></div>
 <div id="toast"><span id="toastTx"></span><button id="toastBtn">OK</button></div>
 <audio id="a0" preload="auto" playsinline></audio><audio id="a1" preload="auto" playsinline></audio>
 <script src="config.js" onerror="this.remove()"></script>
@@ -241,6 +241,14 @@ async function webAI(prompt){
   return null;
 }
 let micStop = null, MIC = null;
+const APP_VER = "v6 · 14/12";
+const DBG = /debug/i.test(location.search + location.hash);
+function dlog(m){
+  if(!DBG) return;
+  let p = document.getElementById("dbg");
+  if(!p){ p = document.createElement("pre"); p.id = "dbg"; p.style.cssText = "position:fixed;left:6px;right:6px;bottom:6px;max-height:34vh;overflow:auto;background:#111c37;color:#9fe;font:11px/1.35 monospace;padding:6px 8px;border-radius:10px;z-index:99;white-space:pre-wrap;opacity:.93"; document.body.appendChild(p); }
+  const d = new Date(); p.textContent += String(d.getSeconds()).padStart(2,"0") + "." + String(d.getMilliseconds()).padStart(3,"0") + " " + m + "\n"; p.scrollTop = 1e9;
+}
 /* Nối 2 đoạn chữ, bỏ phần lặp (Android hay trả lại cả câu đã nói trước đó) */
 function joinTx(a, b){
   a = (a || "").trim(); b = (b || "").trim();
@@ -255,7 +263,7 @@ function killMic(){ if(MIC) MIC.kill(); }
 function listen(btn, onText){
   if(MIC){ MIC.stop(); return; }          // đang nghe → bấm lần nữa là dừng
   stopAudio();
-  let finalTx = "", segTx = "", ended = false, active = true, cur = null, fails = 0, wd = null, maxT = null;
+  let finalTx = "", segTx = "", ended = false, active = true, cur = null, fails = 0, wd = null, maxT = null, sessions = 0;
   const t0 = Date.now();
   const setBtn = on => { if(!btn || !btn.isConnected) return; btn.classList.toggle("rec", on); btn.textContent = on ? "⏹" : "🎤"; };
   const finish = silent => {
@@ -264,14 +272,15 @@ function listen(btn, onText){
     if(MIC === session){ MIC = null; micStop = null; }
     try{ cur && cur.abort && cur.abort(); }catch(e){}
     setBtn(false);
+    dlog("finish" + (silent ? " (silent)" : "") + ": " + joinTx(finalTx, segTx));
     if(!silent) onText(joinTx(finalTx, segTx), true);
   };
   const session = {
     stop(){
       if(ended) return;
-      active = false;
+      active = false; dlog("stop pressed");
       try{ if(DICT) DICT.stop().catch(()=>{}); else if(cur) cur.stop(); }catch(e){}
-      clearTimeout(wd); wd = setTimeout(() => finish(), 1500);   // máy không báo kết thúc thì tự chốt sau 1,5 giây
+      clearTimeout(wd); wd = setTimeout(() => { dlog("watchdog finish"); finish(); }, 1500);   // máy không báo kết thúc thì tự chốt sau 1,5 giây
     },
     kill(){ finish(true); }
   };
@@ -292,33 +301,38 @@ function listen(btn, onText){
   /* Web Speech: nghe liên tục, tự mở lại khi máy ngắt vì im lặng, cho tới khi người học bấm ⏹ */
   const start = () => {
     if(!active){ finish(); return; }
-    const r = new SR(); cur = r; segTx = "";
+    const r = new SR(); cur = r; segTx = ""; sessions++;
+    dlog("start #" + sessions + (IOS ? " (iOS)" : ""));
     r.lang = "en-US"; r.interimResults = true; r.continuous = !IOS; r.maxAlternatives = 1;
     const st = Date.now(); let got = false;
+    r.onstart = () => dlog("onstart"); r.onspeechstart = () => dlog("speechstart");
     r.onresult = e => {
       if(ended || cur !== r) return;
+      dlog("result: " + Array.from(e.results).map(x => x[0].transcript).join(" | "));
       let s = ""; for(let i = 0; i < e.results.length; i++) s = joinTx(s, e.results[i][0].transcript);
       got = got || !!s.trim(); segTx = s; onText(joinTx(finalTx, segTx), false);
     };
     r.onerror = e => {
-      const er = e && e.error;
+      const er = e && e.error; dlog("error: " + er);
       if(er === "not-allowed" || er === "service-not-allowed" || er === "audio-capture"){
         active = false;
+        if(sessions > 1) return;            // lỗi khi tự mở lại: giữ chữ đã có, dừng nhẹ nhàng
         toast(IOS ? "🎤 iPhone: vào Cài đặt › Safari › Micrô = Cho phép, và bật Siri & Đọc chính tả. Hoặc chạm ô nhập, bấm 🎤 trên bàn phím."
                   : er === "audio-capture" ? "🎤 Micro đang bị ứng dụng khác dùng. Tắt ứng dụng đó rồi bấm 🎤 lại nhé." : "🎤 Hãy cho phép trang dùng micro (biểu tượng ổ khoá cạnh địa chỉ web).");
       }
     };
     r.onend = () => {
+      dlog("onend" + (cur !== r ? " (old)" : ""));
       if(ended || cur !== r) return;
       finalTx = joinTx(finalTx, segTx); segTx = "";
       if(!active){ finish(); return; }
       fails = (!got && Date.now() - st < 1500) ? fails + 1 : 0;
       if(fails >= 4 || Date.now() - t0 > 90000){ finish(); return; }
-      setTimeout(start, 300);              // nghỉ ngắn rồi nghe tiếp (Android cần khoảng nghỉ này)
+      dlog("restart"); setTimeout(start, 250);   // nghỉ ngắn rồi nghe tiếp (Android cần khoảng nghỉ này)
     };
-    try{ r.start(); }catch(err){ setTimeout(() => { fails++; if(fails >= 4) finish(); else start(); }, 400); }
+    try{ r.start(); }catch(err){ dlog("start threw: " + (err && err.name)); setTimeout(() => { fails++; if(fails >= 4) finish(); else start(); }, 400); }
   };
-  setTimeout(start, 150);                  // chờ loa (giọng AI) tắt hẳn rồi mới mở micro
+  start();                                 // mở micro NGAY trong lúc bấm (iPhone bắt buộc)
 }
 const norm = s => " " + s.toLowerCase().replace(/[’']/g,"'").replace(/[^a-z0-9' -]/g," ").replace(/\s+/g," ").trim() + " ";
 
@@ -822,6 +836,7 @@ function rStep5(){
   };
   bindNav(4);
 }
+$("#ver").textContent = APP_VER + (SR ? " · mic: web" : " · mic: none");
 render();
 </script>
 </body>
