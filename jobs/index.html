@@ -241,12 +241,12 @@ async function webAI(prompt){
   return null;
 }
 let micStop = null, MIC = null;
-const APP_VER = "v7 · 14/12";
+const APP_VER = "v8 · 14/12";
 const DBG = /debug/i.test(location.search + location.hash);
 function dlog(m){
   if(!DBG) return;
   let p = document.getElementById("dbg");
-  if(!p){ p = document.createElement("pre"); p.id = "dbg"; p.style.cssText = "position:fixed;left:6px;right:6px;bottom:6px;max-height:34vh;overflow:auto;background:#111c37;color:#9fe;font:11px/1.35 monospace;padding:6px 8px;border-radius:10px;z-index:99;white-space:pre-wrap;opacity:.93"; document.body.appendChild(p); }
+  if(!p){ p = document.createElement("pre"); p.id = "dbg"; p.style.cssText = "position:fixed;left:6px;right:6px;bottom:6px;max-height:22vh;overflow:auto;background:#111c37;color:#9fe;font:11px/1.35 monospace;padding:6px 8px;border-radius:10px;z-index:99;white-space:pre-wrap;opacity:.9;pointer-events:none"; document.body.appendChild(p); }
   const d = new Date(); p.textContent += String(d.getSeconds()).padStart(2,"0") + "." + String(d.getMilliseconds()).padStart(3,"0") + " " + m + "\n"; p.scrollTop = 1e9;
 }
 /* Nối 2 đoạn chữ, bỏ phần lặp (Android hay trả lại cả câu đã nói trước đó) */
@@ -262,7 +262,15 @@ function joinTx(a, b){
 function killMic(){ if(MIC) MIC.kill(); }
 function listen(btn, onText){
   if(MIC){ MIC.stop(); return; }          // đang nghe → bấm lần nữa là dừng
+  let playing = false;
+  try{ playing = speechSynthesis.speaking || speechSynthesis.pending; }catch(e){}
+  playing = playing || AE.some(a => !a.paused && !a.ended && a.currentTime > 0);
   stopAudio();
+  if(IOS && playing && !DICT){
+    dlog("iOS: audio was playing → muted, wait for next tap");
+    toast("🔇 Đã tắt giọng đọc. Bấm 🎤 lần nữa để nói nhé.");
+    return;
+  }
   let finalTx = "", segTx = "", ended = false, active = true, cur = null, fails = 0, wd = null, maxT = null, sessions = 0;
   const t0 = Date.now();
   const setBtn = on => { if(!btn || !btn.isConnected) return; btn.classList.toggle("rec", on); btn.textContent = on ? "⏹" : "🎤"; };
@@ -307,8 +315,18 @@ function listen(btn, onText){
     const st = Date.now(); let got = false, alive = false;
     const markAlive = () => { if(!alive){ alive = true; clearTimeout(sg); } };
     /* Máy không thật sự mở micro (iPhone im lặng bỏ qua) → không để nút kẹt ở ⏹ */
-    const sg = setTimeout(() => { if(!alive && cur === r && !ended){ dlog("no onstart → stop"); try{ r.abort(); }catch(e){} finalTx = joinTx(finalTx, segTx); segTx = ""; finish(); } }, 3000);
-    r.onstart = () => { markAlive(); dlog("onstart"); }; r.onaudiostart = markAlive; r.onspeechstart = () => dlog("speechstart");
+    const sg = setTimeout(() => {
+      if(!alive && cur === r && !ended){
+        dlog("no audio → stop");
+        try{ r.abort(); }catch(e){}
+        finalTx = joinTx(finalTx, segTx); segTx = "";
+        if(!finalTx) toast("🎤 Micro chưa thu được tiếng. Bấm 🎤 lại rồi nói nhé.");
+        finish();
+      }
+    }, 4000);
+    r.onstart = () => dlog("onstart");
+    r.onaudiostart = () => { markAlive(); dlog("audiostart"); };
+    r.onspeechstart = () => { markAlive(); dlog("speechstart"); };
     r.onresult = e => {
       if(ended || cur !== r) return;
       markAlive();
@@ -666,7 +684,7 @@ function startAI(r){
   const first = r.emo === "🤖" ? "Hi there! How can I help you today?" : C.roleplay.find(x => x === r) ? r.steps[0].bot : "Hi! How can I help you?";
   rp.msgs.push({r:"bot", t:first, who:"🤖 AI"}); rp.hist.push({role:"assistant", content:first}); rAI(); speak(first);
 }
-function speak(t){ if(TTS){ TTS.speak(t, {language:"en", voice:"airy"}).catch(()=>{}); return; } try{ const u = new SpeechSynthesisUtterance(t); u.lang = "en-US"; u.rate = .92; const v = (speechSynthesis.getVoices()||[]).find(v => /^en[-_]US/i.test(v.lang)); if(v) u.voice = v; speechSynthesis.cancel(); speechSynthesis.speak(u); }catch(e){} }
+function speak(t){ if(MIC) return; if(TTS){ TTS.speak(t, {language:"en", voice:"airy"}).catch(()=>{}); return; } try{ const u = new SpeechSynthesisUtterance(t); u.lang = "en-US"; u.rate = .92; const v = (speechSynthesis.getVoices()||[]).find(v => /^en[-_]US/i.test(v.lang)); if(v) u.voice = v; speechSynthesis.cancel(); speechSynthesis.speak(u); }catch(e){} }
 function parseJ(t){ try{ return JSON.parse(t); }catch(e){} const m = String(t).match(/\{[\s\S]*\}/); try{ return m ? JSON.parse(m[0]) : null; }catch(e){ return null; } }
 async function askAI(input){ if(!SAMPLE) return await webAI(input); try{ if(SAMPLE.json) return await SAMPLE.json(input, {modelTier:"quick", cache:false}); }catch(e){ if(e && (e.code === "not_granted" || e.code === "rate_limited")) throw e; } const r = await SAMPLE(input, {modelTier:"quick", cache:false}); return parseJ(r.text); }
 function rAI(){
