@@ -245,8 +245,8 @@ function listen(btn, onText){
   if(micStop){ micStop(); return; }
   stopAudio();
   let finalTx = "", ended = false;
-  const finish = () => { if(ended) return; ended = true; micStop = null; btn.classList.remove("rec"); onText(finalTx.trim(), true); };
-  btn.classList.add("rec");
+  const finish = () => { if(ended) return; ended = true; micStop = null; btn.classList.remove("rec"); btn.textContent = "🎤"; onText(finalTx.trim(), true); };
+  btn.classList.add("rec"); btn.textContent = "⏹";
   if(DICT){
     let offF, offP, offS;
     try{
@@ -254,17 +254,27 @@ function listen(btn, onText){
       offF = DICT.onFinal(({text}) => { finalTx += " " + text; onText(finalTx.trim(), false); });
       offS = DICT.onState(({state}) => { if(state === "idle"){ [offF,offP,offS].forEach(f => typeof f === "function" && f()); finish(); } });
       micStop = () => { DICT.stop().catch(()=>{}); };
-      DICT.start().catch(e => { btn.classList.remove("rec"); micStop = null; ended = true; if(e && e.code === "not_granted"){ DICT = null; render(); } toast("Không mở được micro – bạn gõ câu trả lời nhé."); });
+      DICT.start().catch(e => { btn.classList.remove("rec"); btn.textContent = "🎤"; micStop = null; ended = true; if(e && e.code === "not_granted"){ DICT = null; render(); } toast("Không mở được micro – bạn gõ câu trả lời nhé."); });
     }catch(e){ btn.classList.remove("rec"); micStop = null; }
     return;
   }
-  const r = new SR(); r.lang = "en-US"; r.interimResults = true; r.continuous = false;
-  r.onresult = e => { let t = ""; for(const x of e.results) t += x[0].transcript; finalTx = t; onText(t, false); };
-  r.onerror = e => { if(e && (e.error === "not-allowed" || e.error === "service-not-allowed")) toast(IOS ? "🎤 iPhone: vào Cài đặt › Safari › Micrô = Cho phép, và bật Siri & Đọc chính tả. Hoặc chạm ô nhập, bấm 🎤 trên bàn phím." : "🎤 Hãy cho phép trang dùng micro (biểu tượng ổ khoá cạnh địa chỉ web)."); };
-  r.onend = () => { clearTimeout(autoStop); finish(); };
-  const autoStop = setTimeout(() => { try{ r.stop(); }catch(e){} }, 12000);
-  micStop = () => { try{ r.stop(); }catch(e){} };
-  try{ r.start(); }catch(e){ finish(); }
+  /* Nghe liên tục cho tới khi người học bấm ⏹ (tối đa 90 giây). Ngắt quãng khi suy nghĩ không làm dừng micro. */
+  let active = true, cur = null, segTx = "";
+  const t0 = Date.now(), MOBILE = IOS || /Android/i.test(navigator.userAgent);
+  const start = () => {
+    const r = new SR(); r.lang = "en-US"; r.interimResults = true; r.continuous = !MOBILE;
+    segTx = ""; cur = r;
+    r.onresult = e => { let s = ""; for(const x of e.results) s += x[0].transcript; segTx = s; onText((finalTx + " " + s).trim(), false); };
+    r.onerror = e => { if(e && (e.error === "not-allowed" || e.error === "service-not-allowed")){ active = false; toast(IOS ? "🎤 iPhone: vào Cài đặt › Safari › Micrô = Cho phép, và bật Siri & Đọc chính tả. Hoặc chạm ô nhập, bấm 🎤 trên bàn phím." : "🎤 Hãy cho phép trang dùng micro (biểu tượng ổ khoá cạnh địa chỉ web)."); } };
+    r.onend = () => {
+      finalTx = (finalTx + " " + segTx).trim(); segTx = "";
+      if(active && Date.now() - t0 < 90000){ try{ start(); return; }catch(err){} }
+      finish();
+    };
+    try{ r.start(); }catch(err){ active = false; finish(); }
+  };
+  micStop = () => { active = false; try{ cur && cur.stop(); }catch(err){ finish(); } };
+  start();
 }
 const norm = s => " " + s.toLowerCase().replace(/[’']/g,"'").replace(/[^a-z0-9' -]/g," ").replace(/\s+/g," ").trim() + " ";
 
@@ -487,7 +497,7 @@ function rStep3(){
   app.querySelectorAll("[data-mic]").forEach(b => b.onclick = () => {
     const i = +b.dataset.mic, f = C.frames[i], fill = f.fill[frSel[i]][0], hd = $("#hd" + i);
     listen(b, (tx, fin) => {
-      hd.textContent = tx ? "🗣️ " + tx : "🎤 Đang nghe…";
+      hd.textContent = tx ? "🗣️ " + tx : "🎤 Đang nghe… nói xong bấm ⏹";
       if(!fin) return;
       const n = norm(tx), core = f.pat.split("___")[0].toLowerCase().replace(/[^a-z' ]/g,"").trim().split(" ").slice(-1)[0];
       const okF = n.includes(" " + fill.toLowerCase().split(" ").slice(-1)[0]), okC = n.includes(core);
@@ -521,12 +531,28 @@ function chatHtml(msgs){
 }
 function bindSay(){ app.querySelectorAll("[data-say]").forEach(b => b.onclick = () => play(b.dataset.say)); }
 function inputHtml(ph){
-  return `<div class="inp">${canMic()?`<button class="mic" id="mic">🎤</button>`:""}<input id="ans" placeholder="${canMic() ? ph : "Chạm đây → bấm 🎤 trên bàn phím để nói"}" autocomplete="off" autocapitalize="sentences" lang="en"><button class="btn or" id="send">Gửi</button></div>`;
+  return `<div class="inp">${canMic()?`<button class="mic" id="mic">🎤</button>`:""}<input id="ans" placeholder="${canMic() ? ph : "Chạm đây → bấm 🎤 trên bàn phím để nói"}" autocomplete="off" autocapitalize="sentences" lang="en"><button class="btn or" id="send">Gửi</button></div><div class="note" id="micHint" style="text-align:left;margin-top:4px">${canMic() ? "🎤 Bấm micro để nói, nói xong bấm ⏹, kiểm tra rồi bấm <b>Gửi</b>." : ""}</div>`;
 }
 function bindInput(onSend){
-  const inp = $("#ans"), send = () => { const v = inp.value.trim(); if(v){ inp.value = ""; onSend(v); } };
+  const inp = $("#ans"), m = $("#mic"), hint = $("#micHint");
+  let sendAfterStop = false;
+  const setHint = s => { if(hint) hint.innerHTML = s; };
+  const send = () => {
+    if(micStop){ sendAfterStop = true; micStop(); return; }   // đang ghi mà bấm Gửi: dừng micro rồi mới gửi
+    const v = inp.value.trim(); if(v){ inp.value = ""; setHint(""); onSend(v); }
+  };
   $("#send").onclick = send; inp.onkeydown = e => { if(e.key === "Enter") send(); };
-  const m = $("#mic"); if(m) m.onclick = () => listen(m, (tx, fin) => { inp.value = tx; if(fin && tx) send(); });
+  if(m) m.onclick = () => {
+    if(micStop){ micStop(); return; }
+    const base = inp.value.trim();
+    listen(m, (tx, fin) => {
+      inp.value = (base ? base + " " : "") + tx;
+      if(!fin){ setHint("🔴 Đang nghe… Nói thoải mái, nói xong bấm <b>⏹</b> rồi bấm <b>Gửi</b>."); return; }
+      setHint(inp.value.trim() ? "✅ Kiểm tra câu bên trên (có thể sửa), rồi bấm <b>Gửi</b>. Muốn nói thêm thì bấm 🎤." : "Chưa nghe được, bấm 🎤 và nói lại nhé.");
+      if(sendAfterStop){ sendAfterStop = false; send(); }
+    });
+    if(micStop) setHint("🔴 Đang nghe… Nói thoải mái, nói xong bấm <b>⏹</b> rồi bấm <b>Gửi</b>.");
+  };
 }
 function startScript(){ const r = C.roleplay[rp.sc]; const k = K("W", r.steps[0].bot); rp.msgs.push({r:"bot", t:r.steps[0].bot, k}); rScript(); play(k); }
 function rScript(){
@@ -620,18 +646,108 @@ async function endAI(){
   }catch(e){ if(!rp) return; rp.busy = false; rp.msgs.push({r:"fb", warn:true, h:"Chưa chấm được điểm, thử lại sau một chút nhé."}); rAI(); }
 }
 
-/* ---------- STEP 5: record & self-check ---------- */
+/* ---------- STEP 5: record, AI feedback & self-check ---------- */
 const CHECKS = M.checks;
-let rec = null, recUrl = null, recExt = "webm";
+let rec = null, recUrl = null, recExt = "webm", recBlob = null, recSec = 0, aiRes = null, aiBusy = false, saidTx = "";
+const plain = h => String(h).replace(/<[^>]+>/g, "");
+const GRADE_PROMPT = (hasAudio, tx) => `You are a warm, encouraging English teacher for Vietnamese adult beginners (CEFR A2).
+The learner recorded a short speaking task about "${M.short}".
+TASK (in Vietnamese): ${M.recTask}
+Useful phrases from the lesson: ${C.phrases.map(p => p[0]).join(" | ")}
+Self-check criteria (numbered from 0): ${CHECKS.map((c,i) => i + ") " + plain(c)).join(" ; ")}
+${hasAudio ? "Listen to the attached audio recording. First transcribe exactly what the learner said in English." : "The learner's speech was converted to text (no audio available, so do not judge pronunciation): \"" + tx + "\""}
+Grade fairly for A2 level and stay positive. Return ONLY JSON:
+{"transcript":"what the learner said","score":integer 1-10,
+"task":integer 1-10 (did they cover the task points),
+"language":integer 1-10 (grammar and vocabulary),
+"pron":${hasAudio ? "integer 1-10 (pronunciation, fluency, intonation)" : "null"},
+"praise":"2 short sentences of warm praise in Vietnamese about what they did well",
+"tips":["2 or 3 short, positive tips in Vietnamese, each with an English example"],
+"fixes":[{"said":"a phrase they said with a mistake","better":"the corrected English"}] (max 3, empty if none),
+"pron_words":${hasAudio ? "[\"up to 3 English words to practise saying\"]" : "[]"},
+"better":"a natural improved A2 version of their whole answer in English (3-5 sentences, keep their ideas)",
+"checks":[indexes of the self-check criteria they clearly met]}`;
+async function blobToWavB64(blob){
+  const AC = window.AudioContext || window.webkitAudioContext; const ac = new AC();
+  const buf = await new Promise((ok, no) => blob.arrayBuffer().then(ab => ac.decodeAudioData(ab, ok, no)).catch(no));
+  try{ ac.close(); }catch(e){}
+  const rate = 16000, len = Math.ceil(buf.duration * rate);
+  const OC = window.OfflineAudioContext || window.webkitOfflineAudioContext; const oc = new OC(1, len, rate);
+  const src = oc.createBufferSource(); src.buffer = buf; src.connect(oc.destination); src.start();
+  const out = await new Promise(r => { const p = oc.startRendering(); if(p && p.then) p.then(r); else oc.oncomplete = ev => r(ev.renderedBuffer); });
+  const pcm = out.getChannelData(0), dv = new DataView(new ArrayBuffer(44 + pcm.length * 2));
+  const w = (o, s) => { for(let i = 0; i < s.length; i++) dv.setUint8(o + i, s.charCodeAt(i)); };
+  w(0,"RIFF"); dv.setUint32(4, 36 + pcm.length*2, true); w(8,"WAVE"); w(12,"fmt "); dv.setUint32(16,16,true); dv.setUint16(20,1,true); dv.setUint16(22,1,true);
+  dv.setUint32(24,rate,true); dv.setUint32(28,rate*2,true); dv.setUint16(32,2,true); dv.setUint16(34,16,true); w(36,"data"); dv.setUint32(40,pcm.length*2,true);
+  for(let i = 0; i < pcm.length; i++){ const v = Math.max(-1, Math.min(1, pcm[i])); dv.setInt16(44 + i*2, v < 0 ? v*0x8000 : v*0x7FFF, true); }
+  const u8 = new Uint8Array(dv.buffer); let bin = ""; for(let i = 0; i < u8.length; i += 0x8000) bin += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+async function blobB64(blob){ const u8 = new Uint8Array(await blob.arrayBuffer()); let bin = ""; for(let i = 0; i < u8.length; i += 0x8000) bin += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(bin); }
+async function gradeRecording(){
+  if(aiBusy) return; aiBusy = true; aiRes = null; rStep5();
+  try{
+    let j = null;
+    if(recBlob && AI_URL && !SAMPLE){
+      let audio;
+      try{ audio = {mime:"audio/wav", data: await blobToWavB64(recBlob)}; }
+      catch(e){ audio = {mime:(recBlob.type || "audio/webm").split(";")[0], data: await blobB64(recBlob)}; }
+      const r = await fetch(AI_URL, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({prompt:GRADE_PROMPT(true), audio})});
+      if(r.status === 429) throw {code:"rate_limited"};
+      const d = await r.json().catch(() => ({})); j = parseJ(d.text || "");
+    } else if(saidTx){
+      j = await askAI(GRADE_PROMPT(false, saidTx));
+    }
+    if(!j || !j.score) throw {code:"bad"};
+    aiRes = j;
+    if(Array.isArray(j.checks)){ const a = j.checks.map(Number).filter(i => i >= 0 && i < CHECKS.length); LS.set("ck:" + today(), [...new Set([...LS.get("ck:" + today(), []), ...a])]); }
+  }catch(e){
+    aiRes = {err: e && e.code === "rate_limited" ? "AI đang bận, đợi khoảng 10 giây rồi bấm chấm lại nhé." : "Chưa chấm được. Kiểm tra mạng rồi bấm chấm lại nhé."};
+  }
+  aiBusy = false; if(view === 4){ rStep5(); const c = $("#aiCard"); if(c) c.scrollIntoView({behavior:"smooth", block:"start"}); }
+}
+function aiCardHtml(){
+  if(aiBusy) return `<div class="card" id="aiCard" style="text-align:center"><span class="spin">⏳</span> AI đang nghe và chấm bài của bạn… (10–20 giây)</div>`;
+  if(!aiRes) return "";
+  if(aiRes.err) return `<div class="card" id="aiCard"><div class="bub fb warn" style="max-width:100%">${esc(aiRes.err)}</div></div>`;
+  const j = aiRes, bar = (lb, v) => v == null ? "" : `<div style="display:flex;align-items:center;gap:8px;margin:5px 0"><span style="width:118px;font-size:14px;font-weight:700">${lb}</span><span class="prog" style="height:12px"><i style="width:${Math.max(0,Math.min(10,+v))*10}%"></i></span><b style="width:42px;text-align:right">${+v}/10</b></div>`;
+  return `<div class="result" id="aiCard" style="text-align:left"><div style="text-align:center"><span class="cb">👑 ${CENTER} · AI FEEDBACK</span><div class="stars">${esc(j.score)}/10</div></div>
+    ${bar("🎯 Nội dung", j.task)}${bar("📝 Ngữ pháp, từ", j.language)}${bar("🗣️ Phát âm", j.pron)}
+    <p style="margin:10px 0 6px">👏 ${esc(j.praise || "")}</p>
+    ${j.transcript ? `<div class="bub fb" style="max-width:100%;margin:8px 0"><b>👂 AI nghe được:</b><br><i>${esc(j.transcript)}</i></div>` : ""}
+    ${(j.fixes||[]).length ? `<b>✍️ Sửa nhỏ:</b>${j.fixes.map(f => `<div style="margin:4px 0">❌ <s>${esc(f.said)}</s> → ✅ <b>${esc(f.better)}</b></div>`).join("")}` : ""}
+    ${(j.tips||[]).length ? `<div style="margin-top:8px"><b>💡 Gợi ý:</b>${j.tips.map(x => `<div style="margin:4px 0">• ${esc(x)}</div>`).join("")}</div>` : ""}
+    ${(j.pron_words||[]).length ? `<div style="margin-top:8px"><b>🔊 Luyện đọc lại:</b> ${j.pron_words.map(w => `<button class="chip" data-sp5="${esc(w)}">${esc(w)} 🔊</button>`).join(" ")}</div>` : ""}
+    ${j.better ? `<div class="card" style="margin:10px 0 0;background:#EEF7FF"><b>⭐ Bài mẫu từ ý của bạn:</b> <button class="btn" data-sp5="${esc(j.better)}" style="padding:4px 10px">🔊 Nghe</button><p style="margin:6px 0 0">${esc(j.better)}</p></div>` : ""}
+    <p class="note">AI đã tích giúp các tiêu chí bạn làm được bên dưới. Nghe bài mẫu, rồi ghi âm lại lần 2 để lên điểm nhé!</p></div>`;
+}
 function rStep5(){
-  const ck = LS.get("ck:" + today(), []), canRec = !!(navigator.mediaDevices && window.MediaRecorder);
-  app.innerHTML = head(4, "Ghi âm 1 lượt theo tình huống bên dưới (không nhìn bài) → nghe lại giọng mình → tích các tiêu chí đã làm được.") +
+  const ck = LS.get("ck:" + today(), []), canRec = !!(navigator.mediaDevices && window.MediaRecorder) && !SAMPLE;
+  const useAudioAI = canRec && !!AI_URL, useTextAI = !!SAMPLE && canMic();
+  const recording = rec && rec.state === "recording";
+  app.innerHTML = head(4, "Ghi âm 1 lượt theo tình huống bên dưới (không nhìn bài) → nghe lại giọng mình → bấm 🤖 để AI chấm và góp ý.") +
     `<div class="card"><b>🎙️ Ghi âm giọng bạn</b><p class="note" style="text-align:left;margin:4px 0 10px">Tình huống: ${esc(M.recTask)}</p>
-      <div class="row c" id="recRow">${canRec?`<button class="btn or" id="recB">⏺ Bắt đầu ghi âm</button>`:""}${recUrl?`<audio controls playsinline src="${recUrl}" style="width:100%;margin-top:8px"></audio><a class="btn" href="${recUrl}" download="giong-cua-toi-${TOPIC}.${recExt}" style="text-decoration:none">⬇️ Tải bản ghi</a>`:""}</div>
-      <p class="note" id="recNote">${canRec?"":"📱 Trang này không ghi âm được trên thiết bị của bạn: hãy dùng app Ghi âm / Voice Memos của điện thoại."}</p></div>
+      ${canRec ? `<div class="row c"><button class="btn ${recording?"no":"or"}" id="recB">${recording?"⏹ Dừng ghi âm":recUrl?"🔁 Ghi âm lại":"⏺ Bắt đầu ghi âm"}</button><span id="recT" class="note" style="margin:0">${recording?"🔴 0:00":""}</span></div>
+        ${recUrl && !recording ? `<audio controls playsinline src="${recUrl}" style="width:100%;margin-top:10px"></audio>
+          <div class="row c" style="margin-top:8px">${useAudioAI?`<button class="btn ok" id="aiGrade" ${aiBusy?"disabled":""}>🤖 AI chấm điểm & góp ý</button>`:""}<a class="btn" href="${recUrl}" download="giong-cua-toi-${TOPIC}.${recExt}" style="text-decoration:none">⬇️ Tải bản ghi</a></div>` : ""}`
+      : useTextAI ? `<p class="note" style="text-align:left">Bấm 🎤 và nói bài của bạn, nói xong bấm ⏹, rồi bấm chấm điểm (bản trong Claude chấm theo lời nói, chưa chấm phát âm).</p>
+          <div class="inp">${inputHtml("Lời bạn nói sẽ hiện ở đây…").replace('<div class="inp">','').replace(/<\/div><div class="note" id="micHint"[\s\S]*$/,'')}</div><div class="note" id="micHint" style="text-align:left"></div>
+          <div class="row c" style="margin-top:8px"><button class="btn ok" id="aiGradeTx" ${aiBusy?"disabled":""}>🤖 AI chấm điểm & góp ý</button></div>`
+      : `<p class="note" id="recNote">📱 Trang này không ghi âm được trên thiết bị của bạn: hãy dùng app Ghi âm / Voice Memos của điện thoại.</p>`}
+      <p class="note" id="recNote2"></p></div>
+    ${aiCardHtml()}
     <b>Tự chấm:</b>${CHECKS.map((c,i) => `<label class="chk"><input type="checkbox" data-c="${i}" ${ck.includes(i)?"checked":""}><span>${c}</span></label>`).join("")}
     <button class="big-btn" id="finish">🎉 Hoàn thành bài hôm nay</button><div id="fin"></div>` + navHtml(4);
   app.querySelectorAll("[data-c]").forEach(b => b.onchange = () => { let a = LS.get("ck:" + today(), []).filter(x => x !== +b.dataset.c); if(b.checked) a.push(+b.dataset.c); LS.set("ck:" + today(), a); });
+  app.querySelectorAll("[data-sp5]").forEach(b => b.onclick = () => speak(b.dataset.sp5));
+  const ag = $("#aiGrade"); if(ag) ag.onclick = gradeRecording;
+  const at = $("#aiGradeTx");
+  if(at){
+    const inp = $("#ans"); if(saidTx) inp.value = saidTx;
+    bindInput(v => { saidTx = v; gradeRecording(); });
+    $("#send").textContent = "Chấm"; $("#send").style.display = "none";
+    at.onclick = () => { if(micStop){ micStop(); setTimeout(() => at.click(), 400); return; } saidTx = inp.value.trim(); if(!saidTx){ toast("Bấm 🎤 và nói bài của bạn trước nhé."); return; } gradeRecording(); };
+  }
   const rb = $("#recB");
   if(rb) rb.onclick = async () => {
     if(rec && rec.state === "recording"){ rec.stop(); return; }
@@ -640,17 +756,18 @@ function rStep5(){
       const st = await navigator.mediaDevices.getUserMedia({audio:true}); const ch = [];
       const mt = ["audio/mp4","audio/webm;codecs=opus","audio/webm"].find(m => window.MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(m));
       rec = mt ? new MediaRecorder(st, {mimeType: mt}) : new MediaRecorder(st); rec.ondataavailable = e => ch.push(e.data);
-      rec.onstop = () => { st.getTracks().forEach(t => t.stop()); if(recUrl) URL.revokeObjectURL(recUrl); const ty = rec.mimeType || "audio/webm"; recExt = ty.includes("mp4") ? "m4a" : "webm"; recUrl = URL.createObjectURL(new Blob(ch, {type: ty})); if(view === 4) rStep5(); };
-      rec.start(); rb.textContent = "⏹ Dừng ghi âm"; rb.classList.add("no"); rb.classList.remove("or");
-      setTimeout(() => { if(rec && rec.state === "recording") rec.stop(); }, 120000);
-    }catch(e){ $("#recNote").textContent = "📱 Không mở được micro ở đây: hãy dùng app Ghi âm / Voice Memos của điện thoại nhé."; }
+      const t0 = Date.now(), tick = setInterval(() => { const el = $("#recT"); recSec = (Date.now() - t0) / 1000; if(el) el.textContent = "🔴 " + Math.floor(recSec/60) + ":" + String(Math.floor(recSec%60)).padStart(2,"0"); }, 300);
+      rec.onstop = () => { clearInterval(tick); st.getTracks().forEach(t => t.stop()); if(recUrl) URL.revokeObjectURL(recUrl); const ty = rec.mimeType || "audio/webm"; recExt = ty.includes("mp4") ? "m4a" : "webm"; recBlob = new Blob(ch, {type: ty}); recUrl = URL.createObjectURL(recBlob); aiRes = null; if(view === 4) rStep5(); };
+      rec.start(); rStep5();
+      setTimeout(() => { if(rec && rec.state === "recording") rec.stop(); }, 90000);
+    }catch(e){ const n = $("#recNote2"); if(n) n.textContent = "📱 Không mở được micro ở đây: hãy cho phép micro, hoặc dùng app Ghi âm / Voice Memos của điện thoại nhé."; }
   };
   $("#finish").onclick = () => {
     const n = LS.get("ck:" + today(), []).length, d = days(); if(!d.includes(today())){ d.push(today()); LS.set("days", d); }
     markDone(4); setRun(false);
     const st = n >= 5 ? 3 : n >= 3 ? 2 : 1;
     $("#fin").innerHTML = `<div class="result"><span class="cb">👑 ${CENTER}</span><div class="stars">${"⭐".repeat(st)}${"☆".repeat(3-st)}</div>
-      <h3 style="margin:4px 0">Ngày ${d.length}: hoàn thành! ${n}/5 tiêu chí</h3><p>⏱ Thời gian học: <b>${fmt(elapsed())}</b></p>
+      <h3 style="margin:4px 0">Ngày ${d.length}: hoàn thành! ${n}/5 tiêu chí${aiRes && aiRes.score ? " · AI chấm " + esc(aiRes.score) + "/10" : ""}</h3><p>⏱ Thời gian học: <b>${fmt(elapsed())}</b></p>
       <p class="note">${d.length < 3 ? "Ngày mai học lại bài này: ở Bước 2 vào thẳng Shadowing, bật “Ẩn chữ”. 💪" : "🎉 Bạn đã học đủ 3 ngày! " + M.realLife}</p></div>`;
     $("#fin").scrollIntoView({behavior:"smooth"});
   };
