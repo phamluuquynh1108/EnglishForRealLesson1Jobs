@@ -220,7 +220,9 @@ if(window.claude && claude.use){
   claude.use("sample").then(s => { SAMPLE = s; render(); }).catch(()=>{});
   claude.use("tts").then(t => { TTS = t; }).catch(()=>{});
 }
-const canMic = () => false;   // dùng micro của bàn phím điện thoại (đọc chính tả), không dùng micro riêng của trang
+/* iPhone/iPad: Safari xử lý micro của trang web không ổn định → dùng micro bàn phím.
+   Android / máy tính (Chrome, Edge): dùng nút 🎤 của trang. Trình duyệt không hỗ trợ → micro bàn phím / máy tính. */
+const canMic = () => !IOS && !!(DICT || SR);
 const IS_TOUCH = ("ontouchstart" in window) || navigator.maxTouchPoints > 0;
 const KB_TIP = IS_TOUCH
   ? "🎤 <b>Nói bằng micro bàn phím:</b> chạm vào ô → bấm 🎤 trên bàn phím → nói tiếng Anh → bấm <b>Gửi</b>. Nếu chữ ra tiếng Việt, bấm 🌐 chuyển bàn phím sang <b>English</b> trước."
@@ -245,7 +247,7 @@ async function webAI(prompt){
   return null;
 }
 let micStop = null, MIC = null;
-const APP_VER = "v9 · 14/12";
+const APP_VER = "v10 · 14/12";
 const DBG = /debug/i.test(location.search + location.hash);
 function dlog(m){
   if(!DBG) return;
@@ -568,29 +570,37 @@ async function runShadow(){
 let frSel = {}, frSaid = LS.get("said:" + today(), {});
 function rStep3(){
   killMic();
-  app.innerHTML = head(2, "Giữ nguyên khung câu, chỉ thay từ. Mỗi khung chọn 3 từ khác nhau: nghe câu mẫu → nói to cả câu bằng micro bàn phím vào ô → bấm ✅ Kiểm tra.") +
+  app.innerHTML = head(2, "Giữ nguyên khung câu, chỉ thay từ. Mỗi khung chọn 3 từ khác nhau: nghe câu mẫu → " + (canMic() ? "bấm 🎤 nói to cả câu, nói xong bấm ⏹ để máy kiểm tra." : "nói to cả câu bằng micro bàn phím vào ô → bấm ✅ Kiểm tra.")) +
     C.frames.map((f,i) => {
       const sel = frSel[i], said = frSaid[i] || [];
       const filled = sel != null ? esc(f.pat).replace("___", `<span class="blank">${esc(f.fill[sel][0])}</span>`) : esc(f.pat).replace("___", `<span class="blank"> </span>`);
       return `<div class="card"><div class="pat">${filled}</div><div class="note" style="margin-top:2px">${esc(f.vi)}</div>
       <div class="chips">${f.fill.map((x,j) => `<button class="chip ${sel===j?"on":""} ${said.includes(j)?"said":""}" data-f="${i}" data-j="${j}">${x[2]} ${esc(x[0])} <small style="color:var(--mut)">· ${esc(x[1])}</small></button>`).join("")}</div>
-      <div class="row c"><button class="btn" data-pl="${i}" ${sel==null?"disabled":""}>🔊 Nghe câu</button></div>
-      <div class="inp" style="margin-top:8px"><input id="fr${i}" placeholder="${IS_TOUCH ? "Chạm đây → 🎤 bàn phím → nói cả câu" : "Nói (Win + H / Fn Fn) hoặc gõ cả câu"}" autocomplete="off" autocapitalize="sentences" lang="en" ${sel==null?"disabled":""}><button class="btn ok" data-chk="${i}" ${sel==null?"disabled":""}>✅ Kiểm tra</button></div>
+      <div class="row c"><button class="btn" data-pl="${i}" ${sel==null?"disabled":""}>🔊 Nghe câu</button>${canMic() ? `<button class="mic" data-mic="${i}" ${sel==null?"disabled":""}>🎤</button>` : ""}</div>
+      ${canMic() ? "" : `<div class="inp" style="margin-top:8px"><input id="fr${i}" placeholder="${IS_TOUCH ? "Chạm đây → 🎤 bàn phím → nói cả câu" : "Nói (Win + H / Fn Fn) hoặc gõ cả câu"}" autocomplete="off" autocapitalize="sentences" lang="en" ${sel==null?"disabled":""}><button class="btn ok" data-chk="${i}" ${sel==null?"disabled":""}>✅ Kiểm tra</button></div>`}
       <div class="heard" id="hd${i}"></div><div class="cnt">Đã nói: ${Math.min(3,said.length)}/3 ${said.length>=3?"✅":""}</div></div>`;
     }).join("") + navHtml(2);
   app.querySelectorAll(".chip").forEach(b => b.onclick = () => { const i = +b.dataset.f, j = +b.dataset.j; frSel[i] = j; rStep3(); play(K("C", C.frames[i].pat.replace("___", C.frames[i].fill[j][0]))); });
   app.querySelectorAll("[data-pl]").forEach(b => b.onclick = () => { const i = +b.dataset.pl; play(K("C", C.frames[i].pat.replace("___", C.frames[i].fill[frSel[i]][0]))); });
   const addSaid = i => { const a = frSaid[i] || []; if(!a.includes(frSel[i])) a.push(frSel[i]); frSaid[i] = a; LS.set("said:" + today(), frSaid); };
   app.querySelectorAll("[data-ok]").forEach(b => b.onclick = () => { addSaid(+b.dataset.ok); rStep3(); });
-  const check = i => {
-    const f = C.frames[i], fill = f.fill[frSel[i]][0], hd = $("#hd" + i), inp = $("#fr" + i), tx = inp.value.trim();
-    if(!tx){ hd.innerHTML = IS_TOUCH ? "Chạm vào ô, bấm 🎤 trên bàn phím rồi nói cả câu nhé." : "Nói hoặc gõ cả câu vào ô nhé."; return; }
+  const check = (i, said) => {
+    const f = C.frames[i], fill = f.fill[frSel[i]][0], hd = $("#hd" + i), inp = $("#fr" + i), tx = (said != null ? said : inp ? inp.value : "").trim();
+    if(!tx){ hd.innerHTML = canMic() ? "Chưa nghe rõ, bấm 🎤 và nói lại nhé." : IS_TOUCH ? "Chạm vào ô, bấm 🎤 trên bàn phím rồi nói cả câu nhé." : "Nói hoặc gõ cả câu vào ô nhé."; return; }
     const n = norm(tx), core = f.pat.split("___")[0].toLowerCase().replace(/[^a-z' ]/g,"").trim().split(" ").slice(-1)[0];
     const okF = n.includes(" " + fill.toLowerCase().split(" ").slice(-1)[0]), okC = n.includes(core);
     if(okF && okC){ addSaid(i); hd.innerHTML = `✅ Tốt lắm! <b>${esc(tx)}</b>`; setTimeout(() => { if(view === 2) rStep3(); }, 1300); }
     else hd.innerHTML = `🟠 Máy nghe được: “${esc(tx)}”. Nghe lại câu mẫu rồi nói lại cả câu nhé.`;
   };
   app.querySelectorAll("[data-chk]").forEach(b => b.onclick = () => check(+b.dataset.chk));
+  app.querySelectorAll("[data-mic]").forEach(b => b.onclick = () => {
+    const i = +b.dataset.mic, hd = $("#hd" + i);
+    listen(b, (tx, fin) => {
+      if(!fin){ hd.textContent = tx ? "🗣️ " + tx : "🎤 Đang nghe… nói xong bấm ⏹"; return; }
+      check(i, tx);
+    });
+    if(MIC) hd.textContent = "🎤 Đang nghe… nói xong bấm ⏹";
+  });
   app.querySelectorAll("[id^='fr']").forEach(x => x.onkeydown = e => { if(e.key === "Enter") check(+x.id.slice(2)); });
   bindNav(2);
 }
@@ -604,7 +614,7 @@ function rStep4(){
     `<div class="scn">${C.roleplay.map((r,i) => `<button class="st" data-sc="${i}"><span class="ic">${r.emo}</span><span><b>${esc(r.title)}</b><small>${esc(r.you)} · ${r.steps.length} turns</small></span><span class="tm">${best[i]?"⭐".repeat(best[i]):"Scripted"}</span></button>`).join("")}
     ${AI_ON() ? C.roleplay.map((r,i) => `<button class="st" data-ai="${i}"><span class="ic">🤖</span><span><b>Free talk with AI: ${esc(r.title)}</b><small>Speak naturally, AI gives feedback on every sentence</small></span><span class="tm">AI</span></button>`).join("") +
       `<div class="card"><b>🤖 Your own situation</b><div class="inp"><input id="custom" placeholder="e.g. ${esc(M.customEx||"a situation you want to practise")}"><button class="btn or" id="cusGo">Start</button></div></div>` : `<p class="note">🤖 “Free talk with AI” is not set up for this link yet (config.js).</p>`}</div>
-    <p class="note">${IS_TOUCH ? "🎤 Tap the answer box, then tap the 🎤 key on your keyboard to speak (switch the keyboard to English first)." : "🎤 Click the answer box and use your computer's dictation (Windows: Win + H · Mac: press Fn twice), or type."}</p>` + navHtml(3);
+    <p class="note">${canMic() ? "🎤 Tap the mic to speak, tap ⏹ when you finish, then tap Gửi." : IS_TOUCH ? "🎤 Tap the answer box, then tap the 🎤 key on your keyboard to speak (switch the keyboard to English first)." : "🎤 Click the answer box and use your computer's dictation (Windows: Win + H · Mac: press Fn twice), or type."}</p>` + navHtml(3);
   app.querySelectorAll("[data-sc]").forEach(b => b.onclick = () => { rp = {mode:"script", sc:+b.dataset.sc, step:0, msgs:[], hints:0, skips:0, tries:0, done:false}; startScript(); });
   app.querySelectorAll("[data-ai]").forEach(b => b.onclick = () => startAI(C.roleplay[+b.dataset.ai]));
   const cg = $("#cusGo"); if(cg) cg.onclick = () => { const v = $("#custom").value.trim(); if(v) startAI({title:v, emo:"🤖", role:"a friendly staff member in this situation: " + v, you:"You are yourself"}); };
@@ -617,7 +627,7 @@ function chatHtml(msgs){
 }
 function bindSay(){ app.querySelectorAll("[data-say]").forEach(b => b.onclick = () => play(b.dataset.say)); }
 function inputHtml(ph){
-  return `<div class="inp">${canMic()?`<button class="mic" id="mic">🎤</button>`:""}<input id="ans" placeholder="${IS_TOUCH ? "Chạm đây → bấm 🎤 trên bàn phím để nói" : ph}" autocomplete="off" autocapitalize="sentences" lang="en"><button class="btn or" id="send">Gửi</button></div><div class="note" id="micHint" style="text-align:left;margin-top:4px">${KB_TIP}</div>`;
+  return `<div class="inp">${canMic()?`<button class="mic" id="mic">🎤</button>`:""}<input id="ans" placeholder="${canMic() || !IS_TOUCH ? ph : "Chạm đây → bấm 🎤 trên bàn phím để nói"}" autocomplete="off" autocapitalize="sentences" lang="en"><button class="btn or" id="send">Gửi</button></div><div class="note" id="micHint" style="text-align:left;margin-top:4px">${canMic() ? "🎤 Bấm micro để nói, nói xong bấm ⏹, kiểm tra rồi bấm <b>Gửi</b>." : KB_TIP}</div>`;
 }
 function bindInput(onSend){
   const inp = $("#ans"), m = $("#mic"), hint = $("#micHint");
@@ -863,7 +873,7 @@ function rStep5(){
   };
   bindNav(4);
 }
-$("#ver").textContent = APP_VER + " · mic: bàn phím";
+$("#ver").textContent = APP_VER + (canMic() ? " · mic: trang" : " · mic: bàn phím");
 render();
 </script>
 </body>
