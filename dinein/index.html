@@ -305,7 +305,7 @@ async function webAI(prompt){
   return null;
 }
 let micStop = null, MIC = null;
-const APP_VER = "v4 · 17/12";
+const APP_VER = "v5 · 17/12";
 const DBG = /debug/i.test(location.search + location.hash);
 function dlog(m){
   if(!DBG) return;
@@ -719,7 +719,7 @@ function rStep4(){
     <p class="note">${canMic() ? "🎤 Tap the mic to speak, tap ⏹ when you finish, then tap Gửi." : IS_TOUCH ? "🎤 Tap the answer box, then tap the 🎤 key on your keyboard to speak (switch the keyboard to English first)." : "🎤 Click the answer box and use your computer's dictation (Windows: Win + H · Mac: press Fn twice), or type."}</p>` + navHtml(3);
   app.querySelectorAll("[data-sc]").forEach(b => b.onclick = () => { rp = {mode:"script", sc:+b.dataset.sc, step:0, msgs:[], hints:0, skips:0, tries:0, done:false}; startScript(); });
   app.querySelectorAll("[data-ai]").forEach(b => b.onclick = () => startAI(C.roleplay[+b.dataset.ai]));
-  const cg = $("#cusGo"); if(cg) cg.onclick = () => { const v = $("#custom").value.trim(); if(v) startAI({title:v, emo:"🤖", role:"a friendly staff member in this situation: " + v, you:"You are yourself"}); };
+  const cg = $("#cusGo"); if(cg) cg.onclick = () => { const v = $("#custom").value.trim(); if(v) startAI({title:v, emo:"🤖", role:"the other person in this situation (for example the staff member, colleague or partner), friendly and helpful. Situation: " + v, me:"the customer / the person who starts this situation: " + v, you:"You are yourself"}); };
   bindNav(3);
 }
 function chatHtml(msgs){
@@ -791,9 +791,20 @@ function scriptResult(r){
     <div class="row c"><button class="btn" id="again">🔁 Làm lại</button><button class="btn or" id="back">Chọn tình huống khác</button></div></div>`;
 }
 /* --- AI free role-play --- */
-const AI_SYS = r => `You are role-playing as ${r.role}. The learner is a Vietnamese office worker practising English (A2–B1 level) for this topic: ${M.short}. Keep your English replies short (1–2 sentences), natural and friendly, and move the situation forward (${M.aiFlow}).
-Target phrases: ${C.phrases.map(p => p[0]).join(" | ")}.
-Return ONLY JSON: {"reply":"your next line in English","fb":"short, warm, positive feedback in Vietnamese on the learner's last sentence (1–2 sentences)","fix":"a more natural corrected version of the learner's sentence, or empty string if it is already good","used":["target phrases the learner used"],"end":false}. Set "end" to true only when the situation naturally finishes.`;
+const AI_SYS = r => `ROLE-PLAY. You are ${r.role}. The learner plays ${r.me || ("the customer / the other person. Learner's situation: " + (r.you || ""))}. Topic: ${M.short}. The learner is a Vietnamese office worker (English level A2).
+Rules for "reply":
+- Stay in YOUR role. Speak only as yourself, never as the learner.
+- If the learner asks you a question, ANSWER it directly with concrete, realistic details (names, dishes, prices, times, places...). Invent details if needed, then you may add one short follow-up question.
+- NEVER repeat, echo or rephrase the learner's sentence. Never answer a question with the same question.
+- 1-2 short, simple sentences (A2), natural and friendly. Move the situation forward (${M.aiFlow}).
+Example 1: Learner: "What do you recommend?" -> reply: "Our grilled chicken is very popular. Would you like to try it?" (NOT "What do you recommend?")
+Example 2: Learner: "How much is it?" -> reply: "It's 120,000 dong. Is that OK?"
+Target phrases the learner is practising: ${C.phrases.map(p => p[0]).join(" | ")}.
+Return ONLY JSON with these keys:
+{"reply":"YOUR next line in your role (an answer, not a copy of the learner)","fb":"short, warm, positive feedback in Vietnamese on the learner's last sentence (1-2 sentences)","fix":"a more natural version of the LEARNER's sentence, or empty string if it is already good","used":["target phrases the learner used"],"end":false}. Set "end" to true only when the situation naturally finishes.`;
+const normT = s => String(s||"").toLowerCase().replace(/[^a-z0-9 ]/g," ").replace(/\s+/g," ").trim();
+function simT(a, b){ const A = normT(a).split(" ").filter(Boolean), B = normT(b).split(" ").filter(Boolean); if(!A.length || !B.length) return 0; const S = new Set(B); const n = A.filter(w => S.has(w)).length; return n / Math.max(A.length, B.length); }
+const isEcho = (j, said) => !j || !j.reply || simT(j.reply, said) >= 0.7 || (j.fix && simT(j.reply, j.fix) >= 0.8);
 function startAI(r){
   rp = {mode:"ai", r, msgs:[], hist:[], used:[], busy:false, done:false, score:null};
   const first = r.emo === "🤖" ? "Hi there! How can I help you today?" : C.roleplay.find(x => x === r) ? r.steps[0].bot : "Hi! How can I help you?";
@@ -821,7 +832,9 @@ function rAI(){
     rp.msgs.push({r:"me", t:v}); rp.hist.push({role:"user", content:v}); rp.busy = true; rAI();
     try{
       const convo = rp.hist.map(h => (h.role === "user" ? "Learner: " : "You: ") + h.content).join("\n");
-      const j = await askAI(AI_SYS(r) + "\n\nConversation so far:\n" + convo + "\n\nRespond to the learner's last line now with the JSON.");
+      const ask = AI_SYS(r) + "\n\nConversation so far:\n" + convo + "\n\nThe learner just said: \"" + v + "\"\nNow reply IN YOUR ROLE (answer it, do not repeat it) with the JSON.";
+      let j = await askAI(ask);
+      if(isEcho(j, v)){ dlog("AI echo → retry"); try{ const j2 = await askAI(ask + "\n\nIMPORTANT: your previous reply only repeated the learner's sentence. Write a NEW reply that answers or reacts to it as " + r.role + "."); if(j2 && j2.reply && !isEcho(j2, v)) j = j2; else if(j2 && j2.reply && (!j || !j.reply)) j = j2; }catch(e){} }
       const cur = rp; if(!cur || cur.mode !== "ai") return;
       cur.busy = false;
       if(!j || !j.reply){ cur.msgs.push({r:"fb", warn:true, h:"AI chưa trả lời được, bạn gửi lại câu nhé."}); cur.hist.pop(); rAI(); return; }
