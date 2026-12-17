@@ -155,6 +155,7 @@ main{max-width:760px;margin:0 auto;padding:16px 14px 30px}
 .sign{position:absolute;top:34px;left:50%;transform:translateX(-50%);background:var(--navy);color:var(--gold);font-weight:800;font-size:12px;letter-spacing:1px;padding:4px 12px;border-radius:10px;white-space:nowrap}
 .fl{position:absolute;font-size:22px;z-index:1;opacity:.9;animation:flt 4s ease-in-out infinite;pointer-events:none}
 .talk{position:relative;display:flex;flex-direction:column;gap:12px;margin-top:30px;z-index:2}
+.tk .bb{font-size:15px}
 .tk{display:flex;align-items:flex-end;gap:8px;animation:pop .5s both}
 .tk.me{flex-direction:row-reverse;animation-delay:.5s}
 .tk .av{font-size:40px;line-height:1;width:58px;height:58px;border-radius:50%;background:#fff;display:grid;place-items:center;flex:none;box-shadow:0 3px 0 var(--orl)}
@@ -177,6 +178,8 @@ main{max-width:760px;margin:0 auto;padding:16px 14px 30px}
 .cheer span{font-size:13.5px;color:#7A5A1A;font-weight:600}
 .badges{display:flex;justify-content:center;gap:8px;margin-top:12px;flex-wrap:wrap}
 .badges div{background:#fff;border-radius:999px;padding:6px 12px;font-weight:800;font-size:13px;box-shadow:0 3px 0 var(--orl);display:flex;gap:5px;align-items:center}
+.emrow{display:flex;justify-content:space-around;flex-wrap:wrap;gap:4px;font-size:30px;margin-bottom:4px}
+.cheer{justify-content:center}.cheer .ms{font-size:38px}
 @media (max-width:380px){.chip{font-size:10.5px}.chip b{font-size:24px}}
 </style>
 </head>
@@ -185,12 +188,10 @@ main{max-width:760px;margin:0 auto;padding:16px 14px 30px}
   <div class="sp">
     <div class="cbadge">👑 QUEEN ENGLISH CENTER</div>
     <h2 class="bal sp-t">Dine-in Ordering in 20 Minutes</h2>
-    <div class="sp-sub">Tiếng Anh giao tiếp cho người đi làm · Nghe &amp; Nói · A2</div>
     <div id="spArt"></div>
     <button class="go" id="goBtn">🔊 Chạm để bắt đầu</button>
-    <div class="sp-pills"><span>🎯 8 câu dùng ngay</span><span>🤖 Luyện nói với AI</span><span>⏱ 20 phút/ngày</span></div>
-    <div id="spQuote"></div>
-    <p>📱 Dùng iPhone: gạt nút chuông bên hông sang chế độ <b>bật tiếng</b> để nghe được âm thanh.</p>
+    <div class="sp-sub">☕ 20 phút mỗi ngày · Học ít, dùng ngay</div>
+    <p>📱 iPhone: gạt nút chuông sang <b>bật tiếng</b></p>
   </div>
 </div>
 <div id="top">
@@ -304,7 +305,7 @@ async function webAI(prompt){
   return null;
 }
 let micStop = null, MIC = null;
-const APP_VER = "v3 · 17/12";
+const APP_VER = "v4 · 17/12";
 const DBG = /debug/i.test(location.search + location.hash);
 function dlog(m){
   if(!DBG) return;
@@ -491,8 +492,8 @@ function sceneHTML(){
       <div class="sign">📍 ${esc(M.setting)}</div>
       ${fem.slice(0,6).map((e,i) => `<span class="fl" style="left:${pos[i][0]}%;top:${pos[i][1]}%;animation-delay:${i*.6}s">${e}</span>`).join("")}
       <div class="talk">
-        <div class="tk" data-k="W|${esc(d0[1])}"><span class="av">${M.staff}</span><div class="bb"><span class="nm">${esc(M.staffName)} 🔊</span>${esc(d0[1])}<small>${esc(d0[2])}</small></div></div>
-        <div class="tk me" data-k="C|${esc(d1[1])}"><span class="av">${M.me||"🧑‍💼"}</span><div class="bb"><span class="nm">Bạn 🔊</span>${esc(d1[1])}<small>${esc(d1[2])}</small></div></div>
+        <div class="tk" data-k="W|${esc(d0[1])}"><span class="av">${M.staff}</span><div class="bb">${esc(d0[1])} 🔊</div></div>
+        <div class="tk me" data-k="C|${esc(d1[1])}"><span class="av">${M.me||"🧑‍💼"}</span><div class="bb">${esc(d1[1])} 🔊</div></div>
       </div>
     </div>`;
 }
@@ -504,9 +505,7 @@ const SPQ = [
 ];
 (function(){ const a = document.getElementById("spArt"); if(!a) return;
   a.innerHTML = sceneHTML();
-  const q = SPQ[new Date().getDate() % SPQ.length];
   a.querySelectorAll(".tk").forEach(b => b.onclick = () => { const k = b.dataset.k; document.getElementById("goBtn").click(); setTimeout(() => play(k), 150); });
-  document.getElementById("spQuote").innerHTML = `<div class="quote"><span class="qi">${q[0]}</span><div><b>${q[1]}</b><span>${q[2]}</span></div></div>`;
 })();
 function renderHome(){
   const dn = dayNo(), ds = doneSteps();
@@ -516,20 +515,17 @@ function renderHome(){
   const fem = C.phrases.map(p => p[2]);
   const pos = [[5,12],[87,12],[10,86],[32,88],[56,86],[80,88]];
   const shortVi = s => s.replace(/[.?!]$/,"");
-  app.innerHTML = `<div class="hero"><div class="big">${M.emoji}</div><h1>${esc(M.short)}<br>in 20 Minutes</h1><div class="cbadge">👑 ${CENTER}</div>
-    <p>${esc(M.desc)}</p></div>
-    ${sceneHTML().replace(/<\/div>$/, '<div class="tap">👆 Chạm vào bong bóng để nghe thử</div></div>')}
+  app.innerHTML = `<div class="hero"><div class="big">${M.emoji}</div><h1>${esc(M.short)}<br>in 20 Minutes</h1><div class="cbadge">👑 ${CENTER}</div></div>
+    ${sceneHTML()}
     <div class="learn"><h3>📌 Hôm nay bạn sẽ học</h3>
-      <div class="chips">${C.phrases.map(p => `<div class="chip"><b>${p[2]}</b>${esc(shortVi(p[1]))}</div>`).join("")}</div>
+      <div class="emrow">${C.phrases.map(p => `<span>${p[2]}</span>`).join("")}</div>
       ${(M.cando||[]).length ? `<div class="can">${M.cando.map(x => `<div>${x}</div>`).join("")}</div>` : ""}
     </div>
-    <div class="cheer"><div class="ms">${ms}</div><div><b>${ch[0]}</b><span>${ch[1]}</span></div></div>
-    <div class="badges"><div>🔥 Ngày ${Math.min(dn,3)}/3</div><div>⭐ ${ds.length}/5 bước</div><div>⏱ 20 phút</div></div>
+    <div class="cheer"><div class="ms">${ms}</div><div><b>${ch[0]}</b></div></div>
     <div class="day">${[1,2,3].map(n => `<span class="${n<=Math.min(dn,3)?"on":""}">${n<=Math.min(dn,3)?"🌟":"☆"} Ngày ${n}</span>`).join("")}</div>
-    <p class="note">${dn>=2?"🔁 Hôm nay là ngày "+dn+": ở Bước 2, bỏ phần nhìn chữ, vào thẳng Shadowing.":"Mẹo: học lại bài này 3 ngày liên tiếp để nói trôi chảy."}</p>
-    <div class="steps">${STEPS.map((s,i) => `<button class="st ${ds.includes(i)?"done":""}" data-i="${i}"><span class="ic">${s.ic}</span><span><b>${i+1}. ${s.t}</b><small>${s.s}</small></span><span class="tm">${s.a}–${s.b}′</span></button>`).join("")}</div>
-    <button class="big-btn" id="startAll">▶ ${elapsed()>0?"Tiếp tục":"Bắt đầu"} 20 phút</button>
-    <p class="note">Đồng hồ trên thanh xanh sẽ nhắc khi đến giờ chuyển bước.<br>Học tách đôi: 10′ trên đường đi làm (Bước 1–2) + 10′ buổi tối (Bước 3–5).</p>`;
+    ${dn>=2?`<p class="note">🔁 Ngày ${dn}: Bước 2 vào thẳng Shadowing</p>`:""}
+    <div class="steps">${STEPS.map((s,i) => `<button class="st ${ds.includes(i)?"done":""}" data-i="${i}"><span class="ic">${s.ic}</span><span><b>${i+1}. ${s.t}</b></span><span class="tm">${s.a}–${s.b}′</span></button>`).join("")}</div>
+    <button class="big-btn" id="startAll">▶ ${elapsed()>0?"Tiếp tục":"Bắt đầu"} 20 phút</button>`;
   app.querySelectorAll(".st").forEach(b => b.onclick = () => go(+b.dataset.i));
   app.querySelectorAll(".tk").forEach(b => b.onclick = () => play(b.dataset.k));
   $("#startAll").onclick = () => { setRun(true); const e = elapsed(); let i = STEPS.findIndex(s => e < s.b*60); go(i < 0 ? 4 : i); };
