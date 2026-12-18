@@ -305,7 +305,7 @@ async function webAI(prompt){
   return null;
 }
 let micStop = null, MIC = null;
-const APP_VER = "v5 · 17/12";
+const APP_VER = "v6 · 18/12";
 const DBG = /debug/i.test(location.search + location.hash);
 function dlog(m){
   if(!DBG) return;
@@ -800,6 +800,7 @@ Rules for "reply":
 Example 1: Learner: "What do you recommend?" -> reply: "Our grilled chicken is very popular. Would you like to try it?" (NOT "What do you recommend?")
 Example 2: Learner: "How much is it?" -> reply: "It's 120,000 dong. Is that OK?"
 Target phrases the learner is practising: ${C.phrases.map(p => p[0]).join(" | ")}.
+ADDRESSING RULE for every Vietnamese text you write: the learner is an ADULT; always call the learner "bạn" (e.g. "Bạn nói rất tốt!"), NEVER "con", "em", "cháu" or "anh/chị"; call yourself "mình" if needed (never "cô", "thầy", "mẹ").
 Return ONLY JSON with these keys:
 {"reply":"YOUR next line in your role (an answer, not a copy of the learner)","fb":"short, warm, positive feedback in Vietnamese on the learner's last sentence (1-2 sentences)","fix":"a more natural version of the LEARNER's sentence, or empty string if it is already good","used":["target phrases the learner used"],"end":false}. Set "end" to true only when the situation naturally finishes.`;
 const normT = s => String(s||"").toLowerCase().replace(/[^a-z0-9 ]/g," ").replace(/\s+/g," ").trim();
@@ -855,7 +856,7 @@ async function endAI(){
   rp.busy = true; rAI();
   try{
     const convo = rp.hist.map(h => (h.role === "user" ? "Learner: " : "Staff: ") + h.content).join("\n");
-    const j = await askAI(`You are a kind English teacher. Evaluate this Vietnamese office worker's spoken English in a role-play about: ${M.short}. Be encouraging and positive (parents or managers may read it).\n${convo}\nReturn ONLY JSON: {"score": integer 1-10, "praise":"2 sentences of warm praise in Vietnamese mentioning what they did well", "tips":["up to 2 short, positive improvement tips in Vietnamese, each with an English example"]}`);
+    const j = await askAI(`You are a kind English teacher. Evaluate this Vietnamese office worker's spoken English in a role-play about: ${M.short}. Be encouraging and positive. The learner is an adult office worker. ADDRESSING RULE for every Vietnamese text you write: the learner is an ADULT; always call the learner "bạn" (e.g. "Bạn nói rất tốt!"), NEVER "con", "em", "cháu" or "anh/chị"; call yourself "mình" if needed (never "cô", "thầy", "mẹ").\n${convo}\nReturn ONLY JSON: {"score": integer 1-10, "praise":"2 sentences of warm praise in Vietnamese mentioning what they did well", "tips":["up to 2 short, positive improvement tips in Vietnamese, each with an English example"]}`);
     if(!rp) return; rp.busy = false; rp.score = j && j.score ? j : {score:"👍", praise:"Bạn đã hoàn thành cuộc hội thoại. Rất đáng khen!", tips:[]}; markDone(3); rAI();
   }catch(e){ if(!rp) return; rp.busy = false; rp.msgs.push({r:"fb", warn:true, h:"Chưa chấm được điểm, thử lại sau một chút nhé."}); rAI(); }
 }
@@ -870,7 +871,7 @@ TASK (in Vietnamese): ${M.recTask}
 Useful phrases from the lesson: ${C.phrases.map(p => p[0]).join(" | ")}
 Self-check criteria (numbered from 0): ${CHECKS.map((c,i) => i + ") " + plain(c)).join(" ; ")}
 ${hasAudio ? "Listen to the attached audio recording. First transcribe exactly what the learner said in English." : "The learner's speech was converted to text (no audio available, so do not judge pronunciation): \"" + tx + "\""}
-Grade fairly for A2 level and stay positive. Return ONLY JSON:
+Grade fairly for A2 level and stay positive. ADDRESSING RULE for every Vietnamese text you write: the learner is an ADULT; always call the learner "bạn" (e.g. "Bạn nói rất tốt!"), NEVER "con", "em", "cháu" or "anh/chị"; call yourself "mình" if needed (never "cô", "thầy", "mẹ"). Return ONLY JSON:
 {"transcript":"what the learner said","score":integer 1-10,
 "task":integer 1-10 (did they cover the task points),
 "language":integer 1-10 (grammar and vocabulary),
